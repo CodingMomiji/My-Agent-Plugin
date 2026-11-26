@@ -1,0 +1,16 @@
+{
+  "name": "yuhang-toolkit",
+  "version": "0.5.0",
+  "description": "通用个人工具集：git 工作规范（GitButler 并行工作、按功能提交）等 skill 和配套 hook。",
+  "author": {
+    "name": "Yuhang Lin"
+  },
+  "keywords": ["toolkit", "skills", "git", "gitbutler"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Yuhang Toolkit",
+    "shortDescription": "个人 skill 与工具集",
+    "developerName": "Yuhang Lin",
+    "category": "Developer Tools"
+  }
+}

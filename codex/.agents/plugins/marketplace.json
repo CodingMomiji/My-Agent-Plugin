@@ -1,0 +1,20 @@
+{
+  "name": "yuhang-codex-plugin",
+  "interface": {
+    "displayName": "Yuhang Codex Plugins"
+  },
+  "plugins": [
+    {
+      "name": "yuhang-toolkit",
+      "source": {
+        "source": "local",
+        "path": "./plugins/yuhang-toolkit"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}
