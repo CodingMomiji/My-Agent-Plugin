@@ -1,6 +1,6 @@
 {
   "name": "yuhang-toolkit",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "通用个人工具集：常用 skill、slash 命令和 agent。",
   "author": {
     "name": "Yuhang Lin"

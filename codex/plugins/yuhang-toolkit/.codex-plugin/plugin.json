@@ -1,7 +1,7 @@
 {
   "name": "yuhang-toolkit",
-  "version": "0.6.0",
-  "description": "通用个人工具集：git 工作规范（GitButler 并行工作、按功能提交）等 skill 和配套 hook。",
+  "version": "0.7.0",
+  "description": "通用个人工具集：git 工作规范（GitButler 并行工作、按功能提交）等 skill。",
   "author": {
     "name": "Yuhang Lin"
   },
