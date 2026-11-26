@@ -1,0 +1,17 @@
+{
+  "description": "yuhang-git-workflow: 按目录检查原生 git 写操作（新工作改用 GitButler，基线及历史用 git），并在提交时提醒提交规范",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/git-guard.js\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
