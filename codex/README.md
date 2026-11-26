@@ -38,6 +38,8 @@ codex plugin add yuhang-toolkit@yuhang-codex-plugin
 
 装好后在 Codex 里审核并信任 `yuhang-toolkit` 的 hook（CLI 里运行 `/hooks`），否则 hook 不会运行。
 
+建议同时安装 GitButler 官方 skill（负责 `but` 命令用法，随 `but` 版本更新；规则冲突时以 `yuhang-git-workflow` 为准）：运行 `but skill install --global`，按提示选择 Codex 格式。
+
 ## 更新
 
 改完后升级 `.codex-plugin/plugin.json` 的 `version`（和 claude 版保持一致），重新运行 `codex plugin add yuhang-toolkit@yuhang-codex-plugin`，然后在 Codex 里重新信任 hook。

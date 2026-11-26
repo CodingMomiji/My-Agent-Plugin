@@ -13,7 +13,13 @@
 //     new-work git commands (commit, new branch, stash) -> remind to use `but`
 //     history commands (revert, rebase, reset, cherry-pick, amend, ...) -> silent
 // - dir is a plain linked git worktree (history work) -> silent
-// - `but commit / reword / squash` with a message -> remind the message format
+// - `but` calls:
+//     commit/move/pick -s (--switch, not signoff)          -> deny
+//     merge while GitButler's base is behind the target    -> deny (run but pull first)
+//     merge otherwise                                       -> remind: but pull --check, merge may push
+//     commit in an empty repo / with a stale base / without change selectors -> remind
+//     any write piped into another command                  -> remind (pipe hides the exit code)
+//     commit / reword / squash with a message               -> remind the message format
 // Any error -> exit 0 silently, so the hook never blocks work by accident.
 "use strict";
 
@@ -88,8 +94,10 @@ function classify(sub, args) {
 function parse(cmd, cwd) {
   const calls = [];
   let dir = cwd;
-  for (const seg of cmd.split(/&&|\|\||;|\||\r?\n/)) {
-    const t = tokenize(seg);
+  const parts = cmd.split(/(&&|\|\||;|\||\r?\n)/);
+  for (let p = 0; p < parts.length; p += 2) {
+    const piped = parts[p + 1] === "|"; // output of this segment goes into a pipe
+    const t = tokenize(parts[p]);
     let i = 0;
     while (i < t.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(t[i])) i++; // env prefixes
     const prog = t[i] || "";
@@ -99,7 +107,13 @@ function parse(cmd, cwd) {
       continue;
     }
     if (/(^|[\\/])but(\.exe)?$/.test(prog)) {
-      calls.push({ tool: "but", sub: t[i + 1], args: t.slice(i + 2), dir });
+      let bdir = dir;
+      i++;
+      while (i < t.length && t[i].startsWith("-")) {
+        if (t[i] === "-C" || t[i] === "--current-dir") bdir = resolveDir(bdir, t[++i]);
+        i++;
+      }
+      if (t[i]) calls.push({ tool: "but", sub: t[i], args: t.slice(i + 1), dir: bdir, piped });
       continue;
     }
     if (!/(^|[\\/])git(\.exe)?$/.test(prog)) continue;
@@ -128,11 +142,22 @@ function repoInfo(dir) {
       const branch = (spawnSync("git", ["symbolic-ref", "--short", "-q", "HEAD"], opts).stdout || "").trim();
       const norm = (p) => path.resolve(p).toLowerCase();
       const butRoot = norm(path.join(os.homedir(), ".gitbutler-worktrees"));
+      const git = (...a) => {
+        const x = spawnSync("git", a, opts);
+        return x.status === 0 ? x.stdout.trim() : "";
+      };
+      // GitButler's recorded base vs. where the target branch really is
+      const targetRef = git("config", "--get", "gitbutler.project.targetref");
+      const recordedBase = git("config", "--get", "gitbutler.project.targetcommitid");
+      const actualBase = targetRef ? git("rev-parse", "-q", "--verify", targetRef + "^{commit}") : "";
       info = {
         butler: fs.existsSync(path.join(common, "gitbutler")),
         linked: norm(common) !== norm(gitDir),
         butWorktree: norm(dir).startsWith(butRoot),
         branch,
+        hasHead: !!git("rev-parse", "-q", "--verify", "HEAD"),
+        targetRef,
+        staleBase: !!(recordedBase && actualBase && recordedBase !== actualBase),
       };
     }
   } catch (_) {}
@@ -184,30 +209,96 @@ function main(input) {
     if (k.kind === "new-work") reminders.push(`${shown} → ${NEW_WORK_HINT[k.key]}`);
   }
 
-  if (denies.length) {
+  const { butDenies, butNotes } = checkButCalls(calls.filter((c) => c.tool === "but"));
+
+  if (denies.length || butDenies.length) {
+    const lines = [...new Set([...denies, ...butDenies])];
     out({
       permissionDecision: "deny",
-      permissionDecisionReason: `[${SKILL}]\n${[...new Set(denies)].join("\n")}\n${HISTORY_HOWTO}\n如果用户明确要求在这里用原生 git，请先向用户确认。`,
-    });
-  }
-  if (reminders.length) {
-    out({
-      additionalContext:
-        `[${SKILL}] 工作区里的新工作请优先用 GitButler（but），便于多 agent 并行；如果是在改基线或历史提交，用 git 没问题，可忽略本提示。\n` +
-        [...new Set(reminders)].join("\n"),
+      permissionDecisionReason:
+        `[${SKILL}]\n${lines.join("\n")}` +
+        (denies.length ? `\n${HISTORY_HOWTO}\n如果用户明确要求在这里用原生 git，请先向用户确认。` : ""),
     });
   }
 
-  const butMsg = calls.some(
-    (c) => c.tool === "but" && ["commit", "reword", "squash"].includes(c.sub) && c.args.some((x) => /^(-m|--message|-F|--file)(=|$)/.test(x))
-  );
-  if (butMsg) {
-    out({
-      additionalContext:
-        `[${SKILL}] 提交规范自检：一个完整功能一个提交，不提交别的 agent 的改动；信息为「一行总述 + 空行 + 2–5 条 '- ' 要点 + 空行 + Co-Authored-By 署名（agent 编写时）」。` +
-        "多行信息用 `-F -`（commit/squash）或 `--message=\"$msg\"`（reword，目标须为提交 ID），不要用多个 -m。",
-    });
+  const notes = [];
+  if (reminders.length) {
+    notes.push(
+      "工作区里的新工作请优先用 GitButler（but），便于多 agent 并行；如果是在改基线或历史提交，用 git 没问题，可忽略本条。\n" +
+        [...new Set(reminders)].join("\n")
+    );
   }
+  notes.push(...new Set(butNotes));
+  if (notes.length) out({ additionalContext: `[${SKILL}]\n` + notes.map((n) => "- " + n).join("\n") });
+}
+
+const BUT_WRITES = new Set([
+  "commit", "amend", "squash", "move", "merge", "pull", "reword", "absorb", "discard", "uncommit",
+  "split", "pick", "push", "undo", "redo", "resolve", "apply", "unapply", "branch", "worktree", "pr",
+]);
+// Flags of `but commit` that take a value; everything else positional is a change selector.
+const COMMIT_VALUE_FLAGS = new Set(["-m", "--message", "-F", "--file", "-A", "--above", "-B", "--below"]);
+
+function commitSelectors(args) {
+  const sel = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (COMMIT_VALUE_FLAGS.has(a)) i++;
+    else if (a === "-b" || a === "--branch") {
+      if (args[i + 1] !== undefined && !args[i + 1].startsWith("-")) i++; // optional branch name
+    } else if (!a.startsWith("-")) sel.push(a);
+  }
+  return sel;
+}
+
+function checkButCalls(butCalls) {
+  const butDenies = [];
+  const butNotes = [];
+  for (const c of butCalls) {
+    const { sub, args } = c;
+    const readOnly = args.includes("--json") || (sub === "pull" && args.includes("--check"));
+    if (c.piped && BUT_WRITES.has(sub) && !readOnly) {
+      butNotes.push(
+        `不要给 but 的写操作接管道（but ${sub} … | …）：管道的退出码取最后一个命令，but 失败了也看不出来。要过滤输出，就单独再跑一次只读命令。`
+      );
+    }
+    if (["commit", "move", "pick"].includes(sub) && args.some((a) => a === "-s" || a === "--switch")) {
+      butDenies.push(`but ${sub} -s：-s 是 --switch，会把其他 branch 全部从工作区卸下，不是 git 的 --signoff。去掉 -s 再执行。`);
+    }
+    const info = ["commit", "merge"].includes(sub) ? repoInfo(c.dir) : null;
+    if (!info) continue;
+
+    if (sub === "merge") {
+      if (info.staleBase) {
+        butDenies.push(
+          `but merge：目标分支 ${info.targetRef} 已经有 GitButler 还没同步的新提交（可能是别的 agent 或用户合并的）。先运行 \`but pull --check\` 和 \`but pull\`，确认没有冲突后再合并。`
+        );
+      } else {
+        butNotes.push("but merge 前要先运行 `but pull --check` 确认目标分支没有新提交；目标分支有远端时，but merge 会直接推送，只在用户要求时才做。");
+      }
+    }
+    if (sub === "commit") {
+      if (!info.hasHead) {
+        butNotes.push(
+          "这是空仓库的第一个提交：不要带 -b；提交前一刻再确认 `git rev-parse -q --verify HEAD` 仍然没有输出（别人可能刚提交过）；提交后用 `git rev-list --parents -n1 HEAD` 和 `git log --oneline --all` 确认没有覆盖别人的提交。"
+        );
+      } else if (info.staleBase) {
+        butNotes.push(
+          `目标分支 ${info.targetRef} 已经有 GitButler 还没同步的新提交，先运行 \`but pull\` 把工作区变基到新基线，再提交。`
+        );
+      }
+      if (!commitSelectors(args).length && !args.includes("--empty")) {
+        butNotes.push("but commit 没有指定改动 ID 或路径，会把工作区里所有未提交改动（包括其他 agent 的）都提交进去。请写明只属于本任务的改动。");
+      }
+    }
+    if (["commit", "reword", "squash"].includes(sub) && args.some((x) => /^(-m|--message|-F|--file)(=|$)/.test(x))) {
+      butNotes.push(
+        "提交规范自检：一个完整功能一个提交，不提交别的 agent 的改动；信息为「一行总述 + 空行 + 2–5 条 '- ' 要点 + 空行 + Co-Authored-By 署名（agent 编写时）」。" +
+          "多行信息用 `-F -`（commit/squash）或 `--message=\"$msg\"`（reword，目标须为提交 ID），不要用多个 -m。"
+      );
+    }
+  }
+  return { butDenies, butNotes };
 }
 
 let data = "";

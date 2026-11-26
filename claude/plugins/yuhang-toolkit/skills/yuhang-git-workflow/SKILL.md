@@ -1,9 +1,16 @@
 ---
 name: yuhang-git-workflow
-description: 个人 git 工作规范：工作区里的新工作用 GitButler（but）管理，便于多 agent 并行；基线及以前的历史提交用原生 git（在独立 worktree 里）；按是否会冲突选 branch 或 worktree；按完整功能整理提交；提交信息写成"总述 + 要点列表 + Co-Authored-By"。凡是要在 git 仓库里建分支、建 worktree、提交、整理/合并/拆分提交、写或改提交信息、改历史提交（revert、rebase、改旧提交信息）时使用——包括用户只说"提交一下"、"commit"、"整理下提交"、"开个分支"、"并行做这几件事"。
+description: 个人 git 工作规范：工作区里的新工作用 GitButler（but）管理，便于多 agent 并行；基线及以前的历史提交用原生 git（在独立 worktree 里）；按是否会冲突选 branch 或 worktree；按完整功能整理提交；提交信息写成"总述 + 要点列表 + Co-Authored-By"。凡是要在 git 仓库里建分支、建 worktree、提交、整理/合并/拆分提交、写或改提交信息、改历史提交（revert、rebase、改旧提交信息）、合并到 main、在空仓库里做第一次提交时使用——包括用户只说"提交一下"、"commit"、"整理下提交"、"开个分支"、"合进 main"、"并行做这几件事"。规定了与 GitButler 官方 skill 冲突时以本 skill 为准。
 ---
 
 # Git 工作规范
+
+## 0. 和 GitButler 官方 skill 的分工
+
+- **本 skill 定规则**：什么时候用 `but`、什么时候用 `git`，以及提交粒度、提交信息、同步要求。
+- **官方 skill 管命令用法**：它由 `but skill install` 安装，随 `but` 版本更新。已安装时，命令语法、ID 写法、冲突解决等细节以它为准；没安装时，查 `but skill reference`、`but skill concepts`、`but skill examples` 或 `but <命令> --help`。
+- **两者冲突时以本 skill 为准**。最主要的一处：官方 skill 要求"所有写操作都用 `but`，不用 git"，本 skill 规定**基线及以前的历史用原生 git**（见 1.2）。
+- `but` 每次输出"AGENT ACTION REQUIRED … but skill install"，说明官方 skill 没装。告诉用户一次即可；**没经用户同意不要自己安装**（会写入全局配置）。这个提示不影响命令执行。
 
 ## 1. 什么时候用 `but`，什么时候用 `git`
 
@@ -21,6 +28,12 @@ GitButler 的用途是**让多个 agent 在同一个仓库里并行做新工作*
 - 新工作的提交、建分支、整理提交，**都用 `but`**，不要用 `git commit`、`git checkout -b`、`git switch -c`、`git stash`。
 - `but` 可以直接在普通 git 仓库里用，第一次运行会自动接管，不需要先初始化。
 - 工作区挂着两个及以上 branch 时，主目录的 `HEAD` 是 `gitbutler/workspace` 合并提交。**在主目录里不能运行任何会写 HEAD 的原生 git 命令**（commit、reset、rebase、merge、cherry-pick、revert、stash、checkout/switch 分支），否则会破坏工作区。
+- **提交时一定要指定改动**：在命令末尾写上改动 ID（来自 `but diff`）或路径（仓库根目录起的相对路径，或以 `/` 结尾的目录前缀）。不带改动的 `but commit`、`but absorb`、`but discard @` 会把工作区里**所有**未提交改动都带上，包括其他 agent 的。
+- `but commit -b <分支>` 会在分支不存在时自动创建它，不需要先 `but branch new`。
+- 常见误用：
+  - **不要给 `but` 的写操作接管道**（`| tail`、`| head`、`| grep`）：管道的退出码取最后一个命令的，`but` 失败了也看不出来，后面用 `&&` 连着的命令照样会执行。要过滤输出，就单独再跑一次只读命令。
+  - `-s` 是 `--switch`（会把其他 branch 全部从工作区卸下），不是 git 的 `--signoff`。不要给 `commit`、`move`、`pick` 加 `-s`。
+  - 分支名不能作为位置参数（`but commit <分支>` 会失败，要用 `-b`）；`but amend` 必须带 `-t <目标>`。
 
 ### 1.2 基线及历史：用 `git`，在独立的 git worktree 里操作
 
@@ -40,10 +53,30 @@ git worktree remove ../<仓库名>-history        # 用完清理
 - 只读的历史查询（`git log`、`git show`、`git blame`、`git diff <旧提交>`、`git bisect`）在哪里都可以直接用。
 - 没有挂进工作区、也没有被 GitButler 管理的分支，可以直接用 git 操作。但不要在主目录里 checkout 它，应该在独立的 worktree 里做。
 
-### 1.3 通用
+- 用来改历史的 worktree 必须建在仓库目录**外面**（如上面的 `../<仓库名>-history`）。建在仓库里面的话，主目录的 `but commit` 会把它当成改动提交进去。
 
-- 命令语法不确定时，先查 `but skill reference`（全部命令）、`but skill concepts`（工作区模型）、`but skill examples`（流程示例），或 `but <命令> --help`，不要凭 git 习惯猜参数。
-- 多个 agent 可能同时在这个仓库工作：**只动本会话自己的改动**，不要 commit、amend、squash、move、discard 别人的改动和分支，除非用户明确要求。
+### 1.3 提交和合并前：先同步目标分支
+
+GitButler 记录的基线**不会自动跟上**目标分支（如 `main`）。别的 agent 或用户合并、提交到 `main` 之后，`but status` 底部显示的仍是旧基线。所以：
+
+- **以下情况先运行 `but pull --check`**（只检查、会 fetch，不改任何分支）：
+  - 可能有其他 agent 或用户也在往这个仓库提交、合并；
+  - 距离上次查看工作区已经过了一段时间（例如中间做过较长的测试或调研）；
+  - **准备 `but merge` 之前，必须检查。**
+- 输出里有 `Incoming: N new commits`（N > 0）时，先 `but pull` 把工作区变基到新基线，再提交或合并。出现冲突就按官方 skill 的冲突解决流程处理，不确定时问用户。
+- 基线不对时**不要用 `but config target` 去"刷新"**，更新基线就是 `but pull`。
+- `but merge <分支>` 把分支合进目标分支：目标分支**没有远端**时只移动本地分支；**有远端时会直接推送**，所以只在用户要求时才做。
+
+### 1.4 空仓库（还没有任何提交）
+
+- 第一个提交只能直接落在当前分支上：`but commit -F - <路径...>`，**不带 `-b`**（带了会被拒绝）。它就是基线。
+- **提交前一刻再确认仓库仍是空的**：`git rev-parse -q --verify HEAD` 没有输出才继续。如果已经有提交了（别人先提交了），就先 `but pull`，再按正常流程用 `-b` 提交到 branch 上。
+- **提交后确认没有覆盖别人的历史**：`git rev-list --parents -n1 HEAD` 应该只有新提交自己的哈希（即根提交），并且 `git log --oneline --all` 里没有出现你不认识的、脱离了分支的提交。发现异常就停下来告诉用户，不要继续提交（需要的话用 `but undo` 撤销）。
+- 之后的提交按正常流程放在 branch 上；需要进入 `main` 时，先按 1.3 检查，再 `but merge <分支>`。
+
+### 1.5 通用
+
+- 多个 agent 可能同时在这个仓库工作：**只动本会话自己的改动**，不要 commit、amend、squash、move、discard 别人的改动和分支，除非用户明确要求。操作被拒绝且提示里出现了你没改过的文件，说明你选中了别人的改动。
 - 不要 push、不要开 PR，除非用户要求。
 - 如果某个环境不允许用 `but`（没装、命令失败、用户要求用 git），再退回原生 git，并告诉用户。
 
@@ -54,8 +87,8 @@ GitButler 的并行 branch **共享同一个工作目录**，改动按文件/代
 **默认：每个 agent 会话（每个独立任务）用一个自己的 GitButler branch。**
 
 ```
-but branch new <分支名>                    # 新建并行 branch
-but commit -b <分支名> -F - <change-id>...  # 只提交属于本任务的改动到该 branch
+but diff                                       # 查看未提交改动和它们的 ID
+but commit -b <分支名> -F - <改动ID或路径...>    # 分支不存在时自动创建；只提交本任务的改动
 ```
 
 **以下情况改用 worktree**（独立目录，互不干扰）：
@@ -67,7 +100,7 @@ but commit -b <分支名> -F - <change-id>...  # 只提交属于本任务的改�
 
 ```
 but worktree new <分支名>          # 建在 ~/.gitbutler-worktrees/<仓库名>/<分支名>
-cd <输出里的路径>                    # 之后在该目录里正常改、正常 but commit
+cd <输出里的路径>                    # 之后在该目录里改；提交时不带 -b，会落在该 worktree 的分支上
 but worktree remove <分支名>        # 完成合并后清理
 ```
 
@@ -80,7 +113,7 @@ but worktree remove <分支名>        # 完成合并后清理
 - **一个提交 = 一个完整、可独立理解的功能或修复**：实现、对应测试、相关文档放在同一个提交里。
 - **不要**拆出过于细碎的提交，比如"改个变量名"、"补个分号"、"修上一个提交的 typo"、"添加测试"单独成提交。
 - 后续的小修补、清理，如果明显属于某个**还没推送**的本地提交，就并进那个提交：
-  - `but amend --target <提交ID> <改动ID...>`：把指定改动并进指定提交（首选，范围明确）；
+  - `but amend -t <提交ID> <改动ID...>`：把指定改动并进指定提交（首选，范围明确）；
   - `but absorb <改动ID>`：自动并进它所属的提交。**必须带改动 ID**：不带参数会处理工作区里所有未提交改动，可能卷入其他 agent 的改动；
   - `but squash <提交ID...> -t <目标提交ID>`：把零碎提交合并进目标提交。
 - 真正**不相关**的改动才分开提交；同一个文件里混了不相关的改动，按代码块（hunk ID，来自 `but diff`）分开。
@@ -127,4 +160,4 @@ but reword <提交ID> --message="$msg"
 
 ## 5. 完成后
 
-用一两句话告诉用户：用了哪个 branch 或 worktree、产生了几个提交（附总述）、有没有没提交的改动。不要额外 push。
+用一两句话告诉用户：用了哪个 branch 或 worktree、产生了几个提交（附总述）、有没有没提交的改动、有没有合进目标分支。不要额外 push。
