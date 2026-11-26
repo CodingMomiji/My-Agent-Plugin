@@ -5,14 +5,14 @@
   },
   "metadata": {
     "description": "Yuhang Lin 的个人 Claude Code 插件仓库：各类 skill、命令、agent 和工具。",
-    "version": "0.7.0"
+    "version": "0.8.0"
   },
   "plugins": [
     {
       "name": "yuhang-toolkit",
       "source": "./plugins/yuhang-toolkit",
       "description": "通用个人工具集：常用 skill、slash 命令和 agent。",
-      "version": "0.7.0"
+      "version": "0.8.0"
     }
   ]
 }

@@ -5,9 +5,26 @@ description: 个人 git 工作规范（规则层，命令用法交给 GitButler 
 
 # Git 工作规范
 
-本 skill 只定**规则**。`but` 的命令用法（ID 写法、提交选中的改动、冲突解决、拆分/移动提交等）以 **GitButler 官方 skill**（`gitbutler`，由 `but skill install` 安装）为准；没装时查 `but skill reference`、`but skill concepts`、`but skill examples`。
+本 skill 只定**规则**。`but` 的命令用法（ID 写法、提交选中的改动、冲突解决、拆分/移动提交等）以 **GitButler 官方 skill** 为准，本 skill 以它已安装为前提。
 
 **两者冲突时以本 skill 为准。**最主要的一处：官方 skill 要求所有写操作都用 `but`，本 skill 规定基线及以前的历史用原生 git（见 1.2）。
+
+## 0. 开始前检查（每个会话做一次）
+
+1. **GitButler CLI**：运行 `but --version`。
+   - 找不到命令：告诉用户需要先安装 GitButler CLI（见 https://docs.gitbutler.com/cli-overview ），**停下来等用户处理**。用户明确同意时，才可以本次先用原生 git 工作。
+2. **官方 skill**：运行 `but skill check`，看输出里有没有当前 agent 对应的那一条：
+   - Claude Code：`Claude Code (global)`，位置 `~/.claude/skills/gitbutler`；
+   - Codex：`Agent Skills (global)`，位置 `~/.agents/skills/gitbutler`。
+
+   没有对应的那一条（或输出 `No GitButler skill installations found`）时，告诉用户并给出安装命令，**停下来等用户处理**，没经用户同意不要自己安装（会写入全局配置）：
+   - Claude Code：`but skill install --global`
+   - Codex：`but skill install --global --path ~/.agents/skills/gitbutler`
+
+   标记为过期（版本和 `but` 不一致）时，提示用户运行 `but skill check --update`，可以继续工作。
+3. **加载官方 skill**：确认已安装后，加载它（它的名字是 `but`：Claude Code 里显示为 `gitbutler`，Codex 里用 `$but`）；当前环境加载不了时，直接读上面位置里的 `SKILL.md`。之后所有 `but` 命令的写法都按它来。
+
+检查通过后，在回复里用一句话说明（例如"GitButler 0.23.2 和官方 skill 已就绪"），然后开始工作。
 
 ## 1. 什么时候用 `but`，什么时候用 `git`
 
